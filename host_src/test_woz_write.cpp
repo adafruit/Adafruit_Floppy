@@ -128,6 +128,14 @@ int main(int argc, char **argv) {
   assert(reader.begin(image.data(), image.size()));
   assert(reader.hasTrack(0) && !reader.hasTrack(1) && !reader.hasTrack(160));
   assert(reader.bitCount(0) == bits && reader.bitCount(1) == 0);
+  assert(reader.trackIndex(0) == 0 && reader.trackIndex(1) == 255);
+  assert(reader.trackIndex(160) == 255 && reader.bitTiming() == 32);
+  std::vector<uint8_t> packed((bits + 7) / 8);
+  assert(reader.readTrack(0, packed.data(), packed.size()) == packed.size());
+  assert(!memcmp(packed.data(), image.data() + 1536, packed.size()));
+  assert(!reader.readTrack(0, packed.data(), packed.size() - 1));
+  assert(!reader.readTrack(1, packed.data(), packed.size()));
+  assert(!reader.readTrack(0, nullptr, packed.size()));
   Adafruit_FloppyWOZ streamed;
   auto read = [](void *context, uint32_t offset, uint8_t *data, size_t bytes) {
     auto &file = *(std::vector<uint8_t> *)context;
@@ -226,6 +234,65 @@ int main(int argc, char **argv) {
   for (size_t bytes = 0; bytes < image.size(); bytes++)
     assert(!reader.begin(image.data(), bytes));
 
+  // Same synthetic channel bits in the older container. WOZ1 tracks start
+  // directly after TRKS, not at WOZ2's 512-byte block offsets. No nibble or
+  // sector conversion is involved, so exact seams and weak regions survive.
+  std::vector<uint8_t> legacy(256 + 6656, 0);
+  memcpy(legacy.data(), image.data(), 256);
+  legacy[3] = '1';
+  legacy[20] = 1;
+  memset(legacy.data() + 57, 0, 23); // INFO v1 ends after the creator string.
+  put32(legacy.data() + 252, 6656);
+  memcpy(legacy.data() + 256, image.data() + 1536, packed.size());
+  legacy[256 + 6646] = packed.size() % 256;
+  legacy[256 + 6647] = packed.size() / 256;
+  legacy[256 + 6648] = bits % 256;
+  legacy[256 + 6649] = bits / 256;
+  legacy[256 + 6650] = legacy[256 + 6651] = 255; // No splice hint.
+  legacy[89] = 0; // Neighboring quarter-track shares the same bitstream.
+  Adafruit_FloppyWOZ oldReader, oldStreamed;
+  assert(oldReader.begin(legacy.data(), legacy.size()));
+  assert(oldStreamed.begin(read, &legacy, legacy.size()));
+  assert(oldReader.bitTiming() == 32 && oldReader.bitCount(1) == bits);
+  assert(oldReader.trackIndex(0) == oldReader.trackIndex(1));
+  assert(oldReader.readTrack(1, scratch.data(), scratch.size()) ==
+         packed.size());
+  assert(!memcmp(scratch.data(), packed.data(), packed.size()));
+  assert(oldStreamed.readTrack(0, scratch.data(), scratch.size()) ==
+         packed.size());
+  assert(!memcmp(scratch.data(), packed.data(), packed.size()));
+  assert(reader.begin(image.data(), image.size()));
+  size_t modernBytes = reader.flux(0, 200000, output.data(), output.size());
+  assert(oldReader.flux(1, 200000, streamedOutput.data(),
+                        streamedOutput.size()) == modernBytes);
+  assert(!memcmp(output.data(), streamedOutput.data(), modernBytes));
+  assert(oldStreamed.flux(0, 200000, streamedOutput.data(),
+                          streamedOutput.size(), scratch.data(),
+                          scratch.size()) == modernBytes);
+  assert(!memcmp(output.data(), streamedOutput.data(), modernBytes));
+  for (unsigned offset : {89u, 256u + 6647, 256u + 6649}) {
+    auto broken = legacy;
+    broken[offset] = 255; // Empty map is valid; use out-of-range index below.
+    if (offset == 89)
+      broken[offset] = 1;
+    assert(!oldReader.begin(broken.data(), broken.size()));
+    assert(!oldReader.bitCount(0) &&
+           !oldReader.readTrack(0, scratch.data(), scratch.size()));
+  }
+  assert(!oldReader.begin(legacy.data(), legacy.size() - 1));
+  auto broken = legacy;
+  put32(broken.data() + 252, 6655);
+  assert(!oldReader.begin(broken.data(), broken.size()));
+  broken = legacy;
+  broken[256 + 6648] = broken[256 + 6649] = 0;
+  assert(!oldReader.begin(broken.data(), broken.size()));
+  put32(legacy.data() + 8,
+        Adafruit_FloppyArchive::crc32(legacy.data() + 12, legacy.size() - 12));
+  assert(oldReader.begin(legacy.data(), legacy.size()));
+  legacy[256] ^= 1;
+  assert(!oldReader.begin(legacy.data(), legacy.size()));
+  assert(!oldReader.bitTiming());
+
   // CRC zero is allowed by the spec; a supplied CRC must match every byte.
   put32(image.data() + 8,
         Adafruit_FloppyArchive::crc32(image.data() + 12, image.size() - 12));
@@ -241,6 +308,6 @@ int main(int argc, char **argv) {
   // A long no-transition interval must not silently wrap the 16-bit PIO delay.
   bad[1536 + 400] = 0x80;
   assert(!reader.flux(0, 200000, output.data(), output.size()));
-  puts("WOZ2 bounds, CRC, timing, cyclic seam and unsupported-input tests "
-       "passed");
+  printf("WOZ1/WOZ2 bounds, raw bits, CRC, timing, cyclic seam and "
+         "unsupported-input tests passed\n\r");
 }
