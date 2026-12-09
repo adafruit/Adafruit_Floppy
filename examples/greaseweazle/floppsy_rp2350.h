@@ -16,6 +16,12 @@ Adafruit_ILI9341 gwTft(&SPI, TFT_DC, TFT_CS, TFT_RESET);
 // Standard 3.5-inch drives only need 5 V. Set this to true when the attached
 // drive also requires 12 V (for example, a 5.25-inch PC drive).
 const bool require12V = false;
+#ifdef FLOPPY_DRIVE_POWER_REQUEST
+// Enable only with a 34-pin drive. Laptop READY shares GPIO30 with DS0.
+constexpr bool useDrive0 = false;
+#else
+constexpr bool useDrive0 = true;
+#endif
 bool boardOK = false;
 bool captureOK = false;
 uint8_t streamBuffer[1024];
@@ -24,7 +30,7 @@ size_t streamCount = 0;
 void floppsySetup() {
   // The board helper isolates the cable, configures directions and the BOOT
   // input, and initializes the power monitor. No drive is enabled on startup.
-  boardOK = floppsy.begin();
+  boardOK = floppsy.begin(useDrive0);
   floppsy.drive0.watchdog_delay_ms = 10000;
   floppsy.drive1.watchdog_delay_ms = 10000;
   pinMode(PIN_USB_HOST_ENABLE, OUTPUT);
@@ -51,6 +57,8 @@ uint8_t floppsySelect(uint8_t unit) {
     return GW_ACK_BADUNIT;
 
   stop_drive();
+  if (unit == 0 && !useDrive0)
+    return GW_ACK_NOUNIT;
   if (!boardOK || floppsy.powerMonitor.getBusVoltage(FLOPPSY_POWER_5V) < 4.5 ||
       (require12V &&
        floppsy.powerMonitor.getBusVoltage(FLOPPSY_POWER_12V) < 10.8))

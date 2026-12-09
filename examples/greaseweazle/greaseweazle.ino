@@ -451,7 +451,7 @@ void loop() {
     Serial1.println("Soft reset");
 #if defined(ARDUINO_ADAFRUIT_FLOPPSY_RP2350)
     stop_drive();
-    floppsy.drive0.soft_reset();
+    if (useDrive0) floppsy.drive0.soft_reset();
     floppsy.drive1.soft_reset();
     floppsy.drive0.watchdog_delay_ms = 10000;
     floppsy.drive1.watchdog_delay_ms = 10000;
