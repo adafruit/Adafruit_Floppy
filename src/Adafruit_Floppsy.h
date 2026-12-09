@@ -28,6 +28,7 @@ class Adafruit_Floppsy {
 public:
   Adafruit_Floppsy();
   bool begin();
+  bool begin(bool useDrive0);
   bool enable(bool enabled);
   void end();
 
@@ -43,6 +44,11 @@ public:
   Adafruit_Floppsy &operator=(const Adafruit_Floppsy &) = delete;
 
 private:
+#ifdef FLOPPY_DRIVE_POWER_REQUEST
+  bool _useDrive0 = false; ///< Pin shared with laptop READY.
+#else
+  bool _useDrive0 = true; ///< Dedicated drive select.
+#endif
   bool _initialized = false; ///< Drive and power-monitor setup completed.
 };
 #endif

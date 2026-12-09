@@ -19,13 +19,26 @@ Adafruit_Floppsy::Adafruit_Floppsy()
 /**
  * @brief Initialize the drive pins, level shifters, BOOT button, and power
  * monitor.
- * @return True when both drive interfaces and the power monitor are
+ * @return True when the selected drive interfaces and the power monitor are
  * initialized.
  * @note The cable remains isolated on both success and failure. No drive is
  * selected, no motor starts, and write gate remains inactive. Repeat calls
  * stop any active drive and restore the default drive timings.
  */
 bool Adafruit_Floppsy::begin() {
+#ifdef FLOPPY_DRIVE_POWER_REQUEST
+  return begin(false); // GPIO30 is READY on the laptop connector.
+#else
+  return begin(true);
+#endif
+}
+
+/** @brief Initialize the controller, optionally using DS0 on the 34-pin cable.
+ * @param useDrive0 Enable DS0. Leave false when a Rev E laptop drive is
+ * attached.
+ * @return True if initialization succeeded.
+ */
+bool Adafruit_Floppsy::begin(bool useDrive0) {
   // Isolate the cable before changing pin directions or drive state. Use the
   // RP2 output latch so enabling an output cannot briefly assert active-low OE.
   gpio_put(FLOPPY_CMD_OE, true);
@@ -33,6 +46,16 @@ bool Adafruit_Floppsy::begin() {
   gpio_put(FLOPPY_STAT_OE, true);
   pinMode(FLOPPY_STAT_OE, OUTPUT);
   _initialized = false;
+  _useDrive0 = useDrive0;
+#ifdef FLOPPY_DRIVE_POWER_REQUEST
+  gpio_put(FLOPPY_DRIVE_POWER_REQUEST, false);
+  pinMode(FLOPPY_DRIVE_POWER_REQUEST, OUTPUT);
+  gpio_put(FLOPPY_MODE_CONTROL, true);
+  pinMode(FLOPPY_MODE_CONTROL, OUTPUT);
+#endif
+  if (!_useDrive0) {
+    pinMode(FLOPPY_SELECT0, INPUT);
+  }
 
   // The BOOT button also serves as an active-low input for sketches.
   pinMode(PIN_BUTTON_BOOT, INPUT_PULLUP);
@@ -42,16 +65,20 @@ bool Adafruit_Floppsy::begin() {
                               FLOPPY_DIR,     FLOPPY_MOTOR,   FLOPPY_SELECT0,
                               FLOPPY_SELECT1, FLOPPY_DENSITY, FLOPPY_WRGATE};
   for (uint8_t pin : commands) {
+    if (pin == FLOPPY_SELECT0 && !_useDrive0)
+      continue;
     gpio_put(pin, true);
     pinMode(pin, OUTPUT);
   }
 
   // Controller mode sends commands to the drive and receives its status.
+#ifndef FLOPPY_MODE_CONTROL
   gpio_put(FLOPPY_CMD_DIR, false);
   pinMode(FLOPPY_CMD_DIR, OUTPUT);
   gpio_put(FLOPPY_STAT_DIR, true);
   pinMode(FLOPPY_STAT_DIR, OUTPUT);
-  if (!drive0.begin() || !drive1.begin()) {
+#endif
+  if ((_useDrive0 && !drive0.begin()) || !drive1.begin()) {
     return false;
   }
 
@@ -80,15 +107,19 @@ bool Adafruit_Floppsy::begin() {
  * cable.
  * @param enabled True to connect the controller signals; false to stop/isolate.
  * @return False if enabling before a successful begin(); true otherwise.
- * @note This controls signal buffers, not drive power. The caller must check
- * the rails required by its drive. Enabling does not require 12 V universally.
- * Use only between synchronous drive operations, not during capture or writing.
+ * @note Rev E also switches drive power with the buffer enable. The caller must
+ * check the rails required by its drive. Enabling does not require 12 V
+ * universally. Use only between synchronous drive operations, not during
+ * capture or writing.
  */
 bool Adafruit_Floppsy::enable(bool enabled) {
   if (enabled) {
     if (!_initialized) {
       return false;
     }
+#ifdef FLOPPY_DRIVE_POWER_REQUEST
+    digitalWrite(FLOPPY_DRIVE_POWER_REQUEST, HIGH);
+#endif
     digitalWrite(FLOPPY_STAT_OE, LOW);
     digitalWrite(FLOPPY_CMD_OE, LOW);
     return true;
@@ -99,19 +130,27 @@ bool Adafruit_Floppsy::enable(bool enabled) {
   const uint8_t inactive[] = {FLOPPY_WRGATE, FLOPPY_WRDATA, FLOPPY_MOTOR,
                               FLOPPY_SELECT0, FLOPPY_SELECT1};
   for (uint8_t pin : inactive) {
+    if (pin == FLOPPY_SELECT0 && !_useDrive0)
+      continue;
     gpio_put(pin, true);
     pinMode(pin, OUTPUT);
   }
   if (_initialized) {
-    drive0.spin_motor(false);
     drive1.spin_motor(false);
-    drive0.select(false);
+    if (_useDrive0) {
+      drive0.spin_motor(false);
+      drive0.select(false);
+    }
     drive1.select(false);
   }
   gpio_put(FLOPPY_CMD_OE, true);
   pinMode(FLOPPY_CMD_OE, OUTPUT);
   gpio_put(FLOPPY_STAT_OE, true);
   pinMode(FLOPPY_STAT_OE, OUTPUT);
+#ifdef FLOPPY_DRIVE_POWER_REQUEST
+  gpio_put(FLOPPY_DRIVE_POWER_REQUEST, false);
+  pinMode(FLOPPY_DRIVE_POWER_REQUEST, OUTPUT);
+#endif
   return true;
 }
 
@@ -119,7 +158,8 @@ bool Adafruit_Floppsy::enable(bool enabled) {
  */
 void Adafruit_Floppsy::end() {
   enable(false);
-  drive0.end();
+  if (_useDrive0)
+    drive0.end();
   drive1.end();
   _initialized = false;
 }

@@ -13,6 +13,8 @@ board definition's **8 MB PSRAM / 80 MHz** setting. Install Adafruit INA3221,
 ILI9341, GFX and their dependencies in addition to Adafruit Floppy and TinyUSB.
 Standard 3.5-inch drives need the 5 V rail. For a drive that also needs 12 V,
 connect that supply and set `require12V = true` in `floppsy_rp2350.h`.
+On Rev E use unit 1 (DS1) by default. Set `useDrive0` only for a 34-pin DS0 drive.
+The laptop connector uses the same pin for READY.
 Keep the hardware WRITE switch **OFF** for normal read-only use.
 
 This firmware is **read-only**: write and erase commands return Write Protected,
